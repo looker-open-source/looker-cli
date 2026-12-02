@@ -261,11 +261,11 @@ func TestInitClient_Profile(t *testing.T) {
 	})
 
 	t.Run("Explicit flags override profile values", func(t *testing.T) {
+		_ = RootCmd.PersistentFlags().Set("profile", "prof1")
 		_ = RootCmd.PersistentFlags().Set("host", "override-host.com")
 		RootCmd.PersistentFlags().Lookup("host").Changed = true
 		defer func() {
-			_ = RootCmd.PersistentFlags().Set("host", "localhost")
-			RootCmd.PersistentFlags().Lookup("host").Changed = false
+			resetRootFlags(t, "profile", "host")
 		}()
 
 		wrapper, err := initClient(context.Background(), false)
@@ -276,9 +276,126 @@ func TestInitClient_Profile(t *testing.T) {
 		if wrapper.Host != "override-host.com" {
 			t.Errorf("expected host 'override-host.com', got '%s'", wrapper.Host)
 		}
-		// Port should still come from profile
+		// Port should still come from explicit profile
 		if wrapper.Session.Config.BaseUrl != "https://override-host.com:1234" {
 			t.Errorf("expected base URL 'https://override-host.com:1234', got '%s'", wrapper.Session.Config.BaseUrl)
+		}
+	})
+
+	t.Run("Explicit host targeting different host ignores default profile", func(t *testing.T) {
+		falseVal := false
+		future := time.Now().Add(time.Hour).Format(client.TimeFormat)
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("failed to load config: %v", err)
+		}
+		origDefault := cfg.Default
+		cfg.Profiles["prof-default-custom"] = config.Profile{
+			Host:         "profile-host.com",
+			Port:         "1234",
+			ClientID:     "prof-id",
+			ClientSecret: "prof-sec",
+			AccessToken:  "prof-access-tok",
+			RefreshToken: "prof-refresh-tok",
+			Expiration:   future,
+			SSL:          &falseVal,
+			VerifySSL:    &falseVal,
+		}
+		cfg.Default = "prof-default-custom"
+		if err := cfg.Save(); err != nil {
+			t.Fatalf("failed to save config: %v", err)
+		}
+		defer func() {
+			cfg.Default = origDefault
+			delete(cfg.Profiles, "prof-default-custom")
+			_ = cfg.Save()
+			resetRootFlags(t, "host", "port", "client-id", "client-secret", "token", "ssl", "verify-ssl", "profile")
+		}()
+
+		t.Setenv("LOOKERSDK_CLIENT_ID", "")
+		t.Setenv("LOOKERSDK_CLIENT_SECRET", "")
+		t.Setenv("LOOKERSDK_BASE_URL", "")
+		t.Setenv("LOOKERSDK_VERIFY_SSL", "")
+		t.Setenv("HOME", t.TempDir())
+
+		// Without credentials for the other host, initClient must not reuse default profile credentials/tokens.
+		_ = RootCmd.PersistentFlags().Set("host", "other.example.invalid")
+		RootCmd.PersistentFlags().Lookup("host").Changed = true
+		if _, err := initClient(context.Background(), false); err == nil {
+			t.Fatal("expected initClient to fail when no credentials exist for other.example.invalid")
+		}
+
+		// With explicit token for the other host, default profile credentials/TLS/port/profile must not be inherited.
+		_ = RootCmd.PersistentFlags().Set("token", "other-host-tok")
+		RootCmd.PersistentFlags().Lookup("token").Changed = true
+		wrapper, err := initClient(context.Background(), false)
+		if err != nil {
+			t.Fatalf("initClient with explicit token failed: %v", err)
+		}
+		if wrapper.Host != "other.example.invalid" {
+			t.Errorf("wrapper.Host = %q, want %q", wrapper.Host, "other.example.invalid")
+		}
+		if wrapper.ActiveProfile != "" {
+			t.Errorf("wrapper.ActiveProfile = %q, want empty", wrapper.ActiveProfile)
+		}
+		if wrapper.Session.Config.ClientId != "" || wrapper.Session.Config.ClientSecret != "" {
+			t.Errorf("expected empty client credentials, got id=%q secret=%q", wrapper.Session.Config.ClientId, wrapper.Session.Config.ClientSecret)
+		}
+		if got := wrapper.Session.Config.Headers["Authorization"]; got != "Bearer other-host-tok" {
+			t.Errorf("Authorization = %q, want %q", got, "Bearer other-host-tok")
+		}
+		if !wrapper.Session.Config.VerifySsl {
+			t.Errorf("expected VerifySsl=true (default), got false from default profile")
+		}
+		if wrapper.Session.Config.BaseUrl != "https://other.example.invalid:19999" {
+			t.Errorf("BaseUrl = %q, want %q", wrapper.Session.Config.BaseUrl, "https://other.example.invalid:19999")
+		}
+
+		// With host-keyed .netrc entry for the other host, netrc credentials are used instead of default profile.
+		resetRootFlags(t, "token")
+		homeWithNetrc := t.TempDir()
+		t.Setenv("HOME", homeWithNetrc)
+		netrcPath := filepath.Join(homeWithNetrc, ".netrc")
+		if err := os.WriteFile(netrcPath, []byte("machine other.example.invalid login netrc-id password netrc-sec\n"), 0o600); err != nil {
+			t.Fatalf("failed to write .netrc: %v", err)
+		}
+		wrapper, err = initClient(context.Background(), false)
+		if err != nil {
+			t.Fatalf("initClient with .netrc failed: %v", err)
+		}
+		if wrapper.ActiveProfile != "" {
+			t.Errorf("wrapper.ActiveProfile = %q, want empty", wrapper.ActiveProfile)
+		}
+		if wrapper.Session.Config.ClientId != "netrc-id" || wrapper.Session.Config.ClientSecret != "netrc-sec" {
+			t.Errorf("expected netrc credentials, got id=%q secret=%q", wrapper.Session.Config.ClientId, wrapper.Session.Config.ClientSecret)
+		}
+		if got := wrapper.Session.Config.Headers["Authorization"]; got != "" {
+			t.Errorf("expected no inherited Authorization header, got %q", got)
+		}
+		if !wrapper.Session.Config.VerifySsl {
+			t.Errorf("expected VerifySsl=true (default), got false from default profile")
+		}
+	})
+
+	t.Run("Explicit host matching default profile host reuses default profile", func(t *testing.T) {
+		resetRootFlags(t, "host", "port", "client-id", "client-secret", "token", "ssl", "verify-ssl", "profile")
+		defer resetRootFlags(t, "host", "port", "client-id", "client-secret", "token", "ssl", "verify-ssl", "profile")
+
+		_ = RootCmd.PersistentFlags().Set("host", "https://PROFILE-HOST.COM/")
+		RootCmd.PersistentFlags().Lookup("host").Changed = true
+
+		wrapper, err := initClient(context.Background(), false)
+		if err != nil {
+			t.Fatalf("initClient failed: %v", err)
+		}
+		if wrapper.ActiveProfile != "prof1" {
+			t.Errorf("wrapper.ActiveProfile = %q, want %q", wrapper.ActiveProfile, "prof1")
+		}
+		if wrapper.Session.Config.ClientId != "prof-id" {
+			t.Errorf("ClientId = %q, want %q", wrapper.Session.Config.ClientId, "prof-id")
+		}
+		if wrapper.Session.Config.BaseUrl != "https://PROFILE-HOST.COM:1234" {
+			t.Errorf("BaseUrl = %q, want %q", wrapper.Session.Config.BaseUrl, "https://PROFILE-HOST.COM:1234")
 		}
 	})
 

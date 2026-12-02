@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 
 	"github.com/looker-open-source/looker-cli/internal/client"
@@ -133,7 +132,10 @@ var attributeCatCmd = &cobra.Command{
 
 		bytes, _ := json.MarshalIndent(attr, "", "  ")
 		if attributeCatDir != "" {
-			fn := filepath.Join(attributeCatDir, fmt.Sprintf("Attribute_%s_%s.json", aID, sanitizeFilename(attr.Name)))
+			fn, err := safeJoinUnderDir(attributeCatDir, fmt.Sprintf("Attribute_%s_%s.json", sanitizeFilename(aID), sanitizeFilename(attr.Name)))
+			if err != nil {
+				return err
+			}
 			if err := os.WriteFile(fn, bytes, 0644); err != nil {
 				return fmt.Errorf("failed to write file %s: %w", fn, err)
 			}

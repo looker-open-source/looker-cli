@@ -18,8 +18,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
-	"strings"
 
 	"github.com/looker-open-source/looker-cli/internal/client"
 	"github.com/looker-open-source/looker-cli/internal/util"
@@ -184,7 +182,10 @@ var lookCatCmd = &cobra.Command{
 			if v, ok := m["title"].(string); ok {
 				title = v
 			}
-			fn := filepath.Join(lookCatDir, fmt.Sprintf("Look_%s_%s.json", lID, strings.ReplaceAll(title, "/", "_")))
+			fn, err := safeJoinUnderDir(lookCatDir, fmt.Sprintf("Look_%s_%s.json", sanitizeFilename(lID), sanitizeFilename(title)))
+			if err != nil {
+				return err
+			}
 			if err := writeOutputFile(fn, outBytes); err != nil {
 				return err
 			}

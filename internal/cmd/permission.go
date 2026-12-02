@@ -17,7 +17,6 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -224,7 +223,10 @@ var permissionSetCatCmd = &cobra.Command{
 			if v, ok := m["name"].(string); ok {
 				name = v
 			}
-			fn := filepath.Join(permissionSetCatDir, fmt.Sprintf("Permission_Set_%s.json", name))
+			fn, err := safeJoinUnderDir(permissionSetCatDir, fmt.Sprintf("Permission_Set_%s.json", sanitizeFilename(name)))
+			if err != nil {
+				return err
+			}
 			if err := writeOutputFile(fn, outBytes); err != nil {
 				return err
 			}

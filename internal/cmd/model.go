@@ -17,7 +17,6 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 
 	"github.com/looker-open-source/looker-cli/internal/util"
 	v4 "github.com/looker-open-source/sdk-codegen/go/sdk/v4"
@@ -111,7 +110,10 @@ var modelCatCmd = &cobra.Command{
 
 		outBytes, _ := json.MarshalIndent(m, "", "  ")
 		if modelCatDir != "" {
-			fn := filepath.Join(modelCatDir, fmt.Sprintf("Model_%s.json", mName))
+			fn, err := safeJoinUnderDir(modelCatDir, fmt.Sprintf("Model_%s.json", sanitizeFilename(mName)))
+			if err != nil {
+				return err
+			}
 			if err := writeOutputFile(fn, outBytes); err != nil {
 				return err
 			}
@@ -255,7 +257,10 @@ var modelSetCatCmd = &cobra.Command{
 			if v, ok := m["name"].(string); ok {
 				name = v
 			}
-			fn := filepath.Join(modelSetCatDir, fmt.Sprintf("Model_Set_%s.json", name))
+			fn, err := safeJoinUnderDir(modelSetCatDir, fmt.Sprintf("Model_Set_%s.json", sanitizeFilename(name)))
+			if err != nil {
+				return err
+			}
 			if err := writeOutputFile(fn, outBytes); err != nil {
 				return err
 			}

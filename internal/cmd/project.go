@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"strings"
 
 	"github.com/looker-open-source/looker-cli/internal/util"
@@ -119,7 +118,10 @@ var projectCatCmd = &cobra.Command{
 
 		outBytes, _ := json.MarshalIndent(m, "", "  ")
 		if projectCatDir != "" {
-			fn := filepath.Join(projectCatDir, fmt.Sprintf("Project_%s.json", pID))
+			fn, err := safeJoinUnderDir(projectCatDir, fmt.Sprintf("Project_%s.json", sanitizeFilename(pID)))
+			if err != nil {
+				return err
+			}
 			if err := writeOutputFile(fn, outBytes); err != nil {
 				return err
 			}

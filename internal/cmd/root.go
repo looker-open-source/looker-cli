@@ -116,6 +116,13 @@ func (h *headerDoer) Do(result interface{}, method, ver, path string, reqPars ma
 	return h.AuthSessionDoer.Do(result, method, ver, path, reqPars, body, options)
 }
 
+func isDefaultProfileHostMismatch(hostChanged bool, explicitProfile, explicitHost, profileHost string) bool {
+	if !hostChanged || explicitProfile != "" || profileHost == "" {
+		return false
+	}
+	return !strings.EqualFold(util.CleanHost(explicitHost), util.CleanHost(profileHost))
+}
+
 func initClient(ctx context.Context, oauth bool) (*client.ClientWrapper, error) {
 	parsedHeaders, err := client.ParseHeaders(cfgHeaders)
 	if err != nil {
@@ -140,6 +147,11 @@ func initClient(ctx context.Context, oauth bool) (*client.ClientWrapper, error) 
 		return nil, err
 	}
 
+	hostChanged := false
+	if flag := RootCmd.PersistentFlags().Lookup("host"); flag != nil {
+		hostChanged = flag.Changed
+	}
+
 	if MockSDK != nil {
 		activeProfile := cfgProfile
 		host := cfgHost
@@ -148,8 +160,12 @@ func initClient(ctx context.Context, oauth bool) (*client.ClientWrapper, error) 
 				activeProfile = cfg.Default
 			}
 			if activeProfile != "" {
-				if p, ok := cfg.Profiles[activeProfile]; ok && !RootCmd.PersistentFlags().Lookup("host").Changed && p.Host != "" {
-					host = p.Host
+				if p, ok := cfg.Profiles[activeProfile]; ok {
+					if isDefaultProfileHostMismatch(hostChanged, cfgProfile, cfgHost, p.Host) {
+						activeProfile = ""
+					} else if !hostChanged && p.Host != "" {
+						host = p.Host
+					}
 				}
 			}
 		}
@@ -186,8 +202,13 @@ func initClient(ctx context.Context, oauth bool) (*client.ClientWrapper, error) 
 		}
 	}
 
+	if isDefaultProfileHostMismatch(hostChanged, cfgProfile, cfgHost, prof.Host) {
+		activeProfile = ""
+		prof = config.Profile{}
+	}
+
 	host := cfgHost
-	if !RootCmd.PersistentFlags().Lookup("host").Changed {
+	if !hostChanged {
 		if prof.Host != "" {
 			host = prof.Host
 		} else if envURL := os.Getenv("LOOKERSDK_BASE_URL"); envURL != "" {

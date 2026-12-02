@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/looker-open-source/looker-cli/internal/util"
@@ -103,7 +102,10 @@ var planCatCmd = &cobra.Command{
 			if plan.Name != nil {
 				name = *plan.Name
 			}
-			fn := filepath.Join(planCatDir, fmt.Sprintf("Plan_%s_%s.json", pID, strings.ReplaceAll(name, "/", "_")))
+			fn, err := safeJoinUnderDir(planCatDir, fmt.Sprintf("Plan_%s_%s.json", sanitizeFilename(pID), sanitizeFilename(name)))
+			if err != nil {
+				return err
+			}
 			if err := writeOutputFile(fn, bytes); err != nil {
 				return err
 			}
