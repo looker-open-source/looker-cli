@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -191,7 +190,10 @@ var alertCatCmd = &cobra.Command{
 			if a.CustomTitle != nil {
 				t = *a.CustomTitle
 			}
-			fn := filepath.Join(alertCatDir, fmt.Sprintf("Alert_%s_%s.json", aID, strings.ReplaceAll(t, "/", "_")))
+			fn, err := safeJoinUnderDir(alertCatDir, fmt.Sprintf("Alert_%s_%s.json", sanitizeFilename(aID), sanitizeFilename(t)))
+			if err != nil {
+				return err
+			}
 			if err := writeOutputFile(fn, bytes); err != nil {
 				return err
 			}

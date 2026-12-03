@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -390,7 +389,10 @@ var dashboardCatCmd = &cobra.Command{
 			if v, ok := m["title"].(string); ok {
 				title = v
 			}
-			fn := filepath.Join(dashboardCatDir, fmt.Sprintf("Dashboard_%s_%s.json", dID, strings.ReplaceAll(title, "/", "_")))
+			fn, err := safeJoinUnderDir(dashboardCatDir, fmt.Sprintf("Dashboard_%s_%s.json", sanitizeFilename(dID), sanitizeFilename(title)))
+			if err != nil {
+				return err
+			}
 			if err := writeOutputFile(fn, []byte(outStr)); err != nil {
 				return err
 			}

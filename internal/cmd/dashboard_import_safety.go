@@ -124,7 +124,10 @@ func backupDashboard(c *client.ClientWrapper, dashID, dir string) (string, error
 		return "", fmt.Errorf("failed to create backup directory %s: %w", dir, err)
 	}
 	name := fmt.Sprintf("Dashboard_%s_%s.json", sanitizeFilename(dashID), time.Now().UTC().Format("20060102T150405.000000000Z"))
-	path := filepath.Join(dir, name)
+	path, err := safeJoinUnderDir(dir, name)
+	if err != nil {
+		return "", err
+	}
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		return "", fmt.Errorf("failed to write backup %s: %w", path, err)
 	}

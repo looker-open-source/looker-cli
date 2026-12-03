@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -160,7 +159,10 @@ var userCatCmd = &cobra.Command{
 			if v, ok := dataMap["last_name"].(string); ok {
 				lastName = sanitizeFilename(v)
 			}
-			fn := filepath.Join(userCatDir, fmt.Sprintf("User_%s_%s_%s.json", id, firstName, lastName))
+			fn, err := safeJoinUnderDir(userCatDir, fmt.Sprintf("User_%s_%s_%s.json", id, firstName, lastName))
+			if err != nil {
+				return err
+			}
 			err = os.WriteFile(fn, outBytes, 0644)
 			if err != nil {
 				return fmt.Errorf("failed to write file %s: %w", fn, err)

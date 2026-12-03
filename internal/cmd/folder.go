@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -396,7 +395,10 @@ var folderCatCmd = &cobra.Command{
 
 		bytes, _ := json.MarshalIndent(folder, "", "  ")
 		if folderCatDir != "" {
-			fn := filepath.Join(folderCatDir, fmt.Sprintf("Folder_%s_%s.json", fID, sanitizeFilename(folder.Name)))
+			fn, err := safeJoinUnderDir(folderCatDir, fmt.Sprintf("Folder_%s_%s.json", sanitizeFilename(fID), sanitizeFilename(folder.Name)))
+			if err != nil {
+				return err
+			}
 			if err := writeOutputFile(fn, bytes); err != nil {
 				return err
 			}
@@ -559,17 +561,40 @@ var folderExportCmd = &cobra.Command{
 	},
 }
 
+const maxFolderExportDepth = 50
+
 func exportFolderDir(c *client.ClientWrapper, fID, baseDir string, excluded map[string]bool) error {
+	return exportFolderDirRecursive(c, fID, baseDir, excluded, make(map[string]bool), 0)
+}
+
+func exportFolderDirRecursive(c *client.ClientWrapper, fID, baseDir string, excluded map[string]bool, visited map[string]bool, depth int) error {
+	if depth > maxFolderExportDepth {
+		return fmt.Errorf("folder export exceeded maximum nesting depth (%d) at folder %s", maxFolderExportDepth, fID)
+	}
+	if visited[fID] {
+		return fmt.Errorf("detected cyclic folder reference at folder %s", fID)
+	}
+	visited[fID] = true
+
 	folder, err := c.SDK.Folder(fID, "", nil)
 	if err != nil {
 		return fmt.Errorf("failed to get folder %s: %w", fID, err)
 	}
+	if folder.Id != nil && *folder.Id != fID {
+		if visited[*folder.Id] {
+			return fmt.Errorf("detected cyclic folder reference at folder %s", *folder.Id)
+		}
+		visited[*folder.Id] = true
+	}
 	if folder.Id != nil && excluded[*folder.Id] {
 		return fmt.Errorf("cannot exclude root folder %s", *folder.Id)
 	}
-	name := folder.Name
-	cleanName := sanitizeFilename(name)
-	dirName := filepath.Join(baseDir, fmt.Sprintf("Folder_%s_%s", fID, cleanName))
+	cleanID := sanitizeFilename(fID)
+	cleanName := sanitizeFilename(folder.Name)
+	dirName, err := safeJoinUnderDir(baseDir, fmt.Sprintf("Folder_%s_%s", cleanID, cleanName))
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dirName, 0o755); err != nil {
 		return fmt.Errorf("failed to create directory %s: %w", dirName, err)
 	}
@@ -580,7 +605,11 @@ func exportFolderDir(c *client.ClientWrapper, fID, baseDir string, excluded map[
 	delete(m, "looks")
 	delete(m, "dashboards")
 	fb, _ := json.MarshalIndent(m, "", "  ")
-	if err := writeOutputFile(filepath.Join(dirName, fmt.Sprintf("Folder_%s_%s.json", fID, cleanName)), fb); err != nil {
+	folderFile, err := safeJoinUnderDir(dirName, fmt.Sprintf("Folder_%s_%s.json", cleanID, cleanName))
+	if err != nil {
+		return err
+	}
+	if err := writeOutputFile(folderFile, fb); err != nil {
 		return err
 	}
 
@@ -599,7 +628,11 @@ func exportFolderDir(c *client.ClientWrapper, fID, baseDir string, excluded map[
 				if v, ok := lookMap["title"].(string); ok {
 					lt = v
 				}
-				if err := writeOutputFile(filepath.Join(dirName, fmt.Sprintf("Look_%s_%s.json", *l.Id, sanitizeFilename(lt))), lb); err != nil {
+				lookFile, err := safeJoinUnderDir(dirName, fmt.Sprintf("Look_%s_%s.json", sanitizeFilename(*l.Id), sanitizeFilename(lt)))
+				if err != nil {
+					return err
+				}
+				if err := writeOutputFile(lookFile, lb); err != nil {
 					return err
 				}
 			}
@@ -619,7 +652,11 @@ func exportFolderDir(c *client.ClientWrapper, fID, baseDir string, excluded map[
 				if v, ok := dashMap["title"].(string); ok {
 					dt = v
 				}
-				if err := writeOutputFile(filepath.Join(dirName, fmt.Sprintf("Dashboard_%s_%s.json", *d.Id, sanitizeFilename(dt))), db); err != nil {
+				dashFile, err := safeJoinUnderDir(dirName, fmt.Sprintf("Dashboard_%s_%s.json", sanitizeFilename(*d.Id), sanitizeFilename(dt)))
+				if err != nil {
+					return err
+				}
+				if err := writeOutputFile(dashFile, db); err != nil {
 					return err
 				}
 			}
@@ -637,7 +674,7 @@ func exportFolderDir(c *client.ClientWrapper, fID, baseDir string, excluded map[
 			if excluded[*ch.Id] {
 				continue
 			}
-			if err := exportFolderDir(c, *ch.Id, dirName, excluded); err != nil {
+			if err := exportFolderDirRecursive(c, *ch.Id, dirName, excluded, visited, depth+1); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -646,16 +683,34 @@ func exportFolderDir(c *client.ClientWrapper, fID, baseDir string, excluded map[
 }
 
 func exportFolderArchive(c *client.ClientWrapper, fID string, archiver interface{}, pathPrefix string, excluded map[string]bool) error {
+	return exportFolderArchiveRecursive(c, fID, archiver, pathPrefix, excluded, make(map[string]bool), 0)
+}
+
+func exportFolderArchiveRecursive(c *client.ClientWrapper, fID string, archiver interface{}, pathPrefix string, excluded map[string]bool, visited map[string]bool, depth int) error {
+	if depth > maxFolderExportDepth {
+		return fmt.Errorf("folder export exceeded maximum nesting depth (%d) at folder %s", maxFolderExportDepth, fID)
+	}
+	if visited[fID] {
+		return fmt.Errorf("detected cyclic folder reference at folder %s", fID)
+	}
+	visited[fID] = true
+
 	folder, err := c.SDK.Folder(fID, "", nil)
 	if err != nil {
 		return fmt.Errorf("failed to get folder %s: %w", fID, err)
 	}
+	if folder.Id != nil && *folder.Id != fID {
+		if visited[*folder.Id] {
+			return fmt.Errorf("detected cyclic folder reference at folder %s", *folder.Id)
+		}
+		visited[*folder.Id] = true
+	}
 	if folder.Id != nil && excluded[*folder.Id] {
 		return fmt.Errorf("cannot exclude root folder %s", *folder.Id)
 	}
-	name := folder.Name
-	cleanName := sanitizeFilename(name)
-	dirName := fmt.Sprintf("Folder_%s_%s/", fID, cleanName)
+	cleanID := sanitizeFilename(fID)
+	cleanName := sanitizeFilename(folder.Name)
+	dirName := fmt.Sprintf("Folder_%s_%s/", cleanID, cleanName)
 	if pathPrefix != "" {
 		dirName = pathPrefix + dirName
 	}
@@ -667,7 +722,7 @@ func exportFolderArchive(c *client.ClientWrapper, fID string, archiver interface
 	delete(m, "dashboards")
 	fb, _ := json.MarshalIndent(m, "", "  ")
 
-	fn := dirName + fmt.Sprintf("Folder_%s_%s.json", fID, cleanName)
+	fn := dirName + fmt.Sprintf("Folder_%s_%s.json", cleanID, cleanName)
 	if err := writeArchiveFile(archiver, fn, fb); err != nil {
 		return err
 	}
@@ -687,7 +742,7 @@ func exportFolderArchive(c *client.ClientWrapper, fID string, archiver interface
 				if v, ok := lookMap["title"].(string); ok {
 					lt = v
 				}
-				lfn := dirName + fmt.Sprintf("Look_%s_%s.json", *l.Id, sanitizeFilename(lt))
+				lfn := dirName + fmt.Sprintf("Look_%s_%s.json", sanitizeFilename(*l.Id), sanitizeFilename(lt))
 				if err := writeArchiveFile(archiver, lfn, lb); err != nil {
 					return err
 				}
@@ -708,7 +763,7 @@ func exportFolderArchive(c *client.ClientWrapper, fID string, archiver interface
 				if v, ok := dashMap["title"].(string); ok {
 					dt = v
 				}
-				dfn := dirName + fmt.Sprintf("Dashboard_%s_%s.json", *d.Id, sanitizeFilename(dt))
+				dfn := dirName + fmt.Sprintf("Dashboard_%s_%s.json", sanitizeFilename(*d.Id), sanitizeFilename(dt))
 				if err := writeArchiveFile(archiver, dfn, db); err != nil {
 					return err
 				}
@@ -727,7 +782,7 @@ func exportFolderArchive(c *client.ClientWrapper, fID string, archiver interface
 			if excluded[*ch.Id] {
 				continue
 			}
-			if err := exportFolderArchive(c, *ch.Id, archiver, dirName, excluded); err != nil {
+			if err := exportFolderArchiveRecursive(c, *ch.Id, archiver, dirName, excluded, visited, depth+1); err != nil {
 				errs = append(errs, err)
 			}
 		}
@@ -736,6 +791,9 @@ func exportFolderArchive(c *client.ClientWrapper, fID string, archiver interface
 }
 
 func writeArchiveFile(archiver interface{}, name string, data []byte) error {
+	if err := validateArchiveEntryName(name); err != nil {
+		return err
+	}
 	switch a := archiver.(type) {
 	case *zip.Writer:
 		f, err := a.Create(name)
@@ -795,23 +853,6 @@ func init() {
 	folderExportCmd.Flags().StringVar(&folderExportZip, "zip", "", "Zip file to store folder tree")
 	folderExportCmd.Flags().BoolVar(&folderExportTrim, "trim", false, "Trim output to minimal set of fields")
 	folderExportCmd.Flags().StringSliceVar(&folderExportExclude, "exclude", nil, "Subfolder IDs to exclude from export (comma-separated or repeated)")
-}
-
-func sanitizeFilename(name string) string {
-	invalidChars := []string{"\\", "/", ":", "*", "?", "\"", "<", ">", "|"}
-	clean := name
-	for _, char := range invalidChars {
-		clean = strings.ReplaceAll(clean, char, "_")
-	}
-	var sb strings.Builder
-	for _, r := range clean {
-		if r >= 32 {
-			sb.WriteRune(r)
-		} else {
-			sb.WriteRune('_')
-		}
-	}
-	return sb.String()
 }
 
 func flattenData(data []map[string]interface{}, headers []string) [][]string {

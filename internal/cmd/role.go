@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/looker-open-source/looker-cli/internal/util"
@@ -130,7 +129,10 @@ var roleCatCmd = &cobra.Command{
 			if role.Name != nil {
 				name = sanitizeFilename(*role.Name)
 			}
-			fn := filepath.Join(roleCatDir, fmt.Sprintf("Role_%s_%s.json", sanitizeFilename(rID), name))
+			fn, err := safeJoinUnderDir(roleCatDir, fmt.Sprintf("Role_%s_%s.json", sanitizeFilename(rID), name))
+			if err != nil {
+				return err
+			}
 			if err := os.WriteFile(fn, outBytes, 0644); err != nil {
 				return fmt.Errorf("failed to write file %s: %w", fn, err)
 			}

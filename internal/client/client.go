@@ -38,11 +38,34 @@ import (
 const DefaultTimeoutSeconds = 120
 
 type ClientWrapper struct {
-	SDK           *v4.LookerSDK
-	Session       *rtl.AuthSession
-	Host          string
-	SuUser        string
-	ActiveProfile string
+	SDK                *v4.LookerSDK
+	Session            *rtl.AuthSession
+	Host               string
+	SuUser             string
+	ActiveProfile      string
+	impersonationToken string
+}
+
+// AccessToken returns the active bearer token configured on the client session.
+// When impersonation (--su) is active, it returns the impersonated user's token.
+func (c *ClientWrapper) AccessToken() string {
+	if c == nil {
+		return ""
+	}
+	if c.SuUser != "" && c.impersonationToken != "" {
+		return c.impersonationToken
+	}
+	if c.Session == nil || c.Session.Config.Headers == nil {
+		return ""
+	}
+	auth := strings.TrimSpace(c.Session.Config.Headers["Authorization"])
+	if strings.HasPrefix(auth, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	}
+	if strings.HasPrefix(auth, "token ") {
+		return strings.TrimSpace(strings.TrimPrefix(auth, "token "))
+	}
+	return auth
 }
 
 // ClientOptions configures Looker SDK client initialization.
@@ -271,6 +294,7 @@ func NewClientWithOptions(ctx context.Context, opts ClientOptions) (*ClientWrapp
 	// usingImpersonationToken is true only when activeToken is a login_user
 	// token previously issued for suUser, which makes a fresh su unnecessary.
 	usingImpersonationToken := false
+	impersonationToken := ""
 	activeClientID := clientID
 	activeClientSecret := clientSecret
 
@@ -427,6 +451,9 @@ func NewClientWithOptions(ctx context.Context, opts ClientOptions) (*ClientWrapp
 			activeToken = entry.Token
 			tokenFromStorage = true
 			usingImpersonationToken = tokenUser != "" && entry.Impersonated
+			if usingImpersonationToken {
+				impersonationToken = entry.Token
+			}
 		}
 	}
 
@@ -585,11 +612,12 @@ func NewClientWithOptions(ctx context.Context, opts ClientOptions) (*ClientWrapp
 	sdk := v4.NewLookerSDK(session)
 
 	wrapper := &ClientWrapper{
-		SDK:           sdk,
-		Session:       session,
-		Host:          host,
-		SuUser:        suUser,
-		ActiveProfile: activeProfile,
+		SDK:                sdk,
+		Session:            session,
+		Host:               host,
+		SuUser:             suUser,
+		ActiveProfile:      activeProfile,
+		impersonationToken: impersonationToken,
 	}
 
 	// Always su unless the active token is already a stored login_user token
@@ -607,6 +635,7 @@ func NewClientWithOptions(ctx context.Context, opts ClientOptions) (*ClientWrapp
 
 		suTok := "Bearer " + *suTokResp.AccessToken
 		session.Config.Headers["Authorization"] = suTok
+		wrapper.impersonationToken = *suTokResp.AccessToken
 		if hdrTrans != nil {
 			hdrTrans.removeHeader("Authorization")
 		}

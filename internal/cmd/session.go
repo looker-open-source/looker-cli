@@ -46,13 +46,19 @@ var sessionLoginCmd = &cobra.Command{
 		// If we want standard login, NewClient uses client_id/secret but doesn't explicitly call Login() to get token details unless we tell it to, OR we call ExplicitLogin.
 		// Let's see: if oauth, initClient(oauth=true) already performed login and stored token!
 		if sessionLoginOAuth {
-			_, err := initClient(ctx, true)
+			c, err := initClient(ctx, true)
 			if err != nil {
 				return err
 			}
-			if !sessionLoginText {
-				fmt.Println("OAuth login successful and token stored.")
+			if sessionLoginText {
+				tok := c.AccessToken()
+				if tok == "" {
+					return fmt.Errorf("failed to obtain access token")
+				}
+				fmt.Println(tok)
+				return nil
 			}
+			fmt.Println("OAuth login successful and token stored.")
 			return nil
 		}
 
@@ -61,6 +67,15 @@ var sessionLoginCmd = &cobra.Command{
 		c, err := initClient(ctx, false)
 		if err != nil {
 			return err
+		}
+
+		if sessionLoginText && cfgSuUser != "" {
+			tok := c.AccessToken()
+			if tok == "" {
+				return fmt.Errorf("failed to obtain access token for user %s", cfgSuUser)
+			}
+			fmt.Println(tok)
+			return nil
 		}
 
 		// ExplicitLogin uses clientID/secret from settings
@@ -115,13 +130,21 @@ var sessionLogoutCmd = &cobra.Command{
 
 		activeProfile := cfgProfile
 		host := cfgHost
+		hostChanged := false
+		if flag := RootCmd.PersistentFlags().Lookup("host"); flag != nil {
+			hostChanged = flag.Changed
+		}
 		if cfg, cfgErr := config.Load(); cfgErr == nil && cfg != nil {
 			if activeProfile == "" {
 				activeProfile = cfg.Default
 			}
 			if activeProfile != "" {
-				if p, ok := cfg.Profiles[activeProfile]; ok && !RootCmd.PersistentFlags().Lookup("host").Changed && p.Host != "" {
-					host = p.Host
+				if p, ok := cfg.Profiles[activeProfile]; ok {
+					if isDefaultProfileHostMismatch(hostChanged, cfgProfile, cfgHost, p.Host) {
+						activeProfile = ""
+					} else if !hostChanged && p.Host != "" {
+						host = p.Host
+					}
 				}
 			}
 		}
